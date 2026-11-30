@@ -78,6 +78,8 @@ let clock = 0;
 let idleSince = 0;
 let lastTick;
 let pictures = {};
+let chapterImages;
+let demoUntil = 0;
 let muted = false;
 let audio;
 
@@ -124,7 +126,7 @@ function stopScene() {
   pictures = {};
   byId('enter').disabled = false;
   byId('enter').removeAttribute('aria-busy');
-  byId('spread').classList.remove('fold');
+  chapterImages = null;
 }
 function setPhase(value) {
   phase = value;
@@ -147,7 +149,12 @@ function reading() {
     p.textContent = text;
     return p;
   }));
-  byId('reading-art').src = imageSource(ch.art);
+  byId('story').scrollTop = 0;
+  byId('reading-art').src = imageSource('plate-'+ch.id);
+  byId('reading-art').setAttribute('aria-label','Оживить иллюстрацию. '+ch.title);
+  chapterImages = loadScene(ch.id);
+  // A tap can retry an interrupted background load.
+  chapterImages.catch(() => {});
   byId('picture-folio').textContent = String(chapterIndex+1);
   byId('folio').textContent = (chapterIndex+1)+' / '+chapters.length;
   byId('enter').setAttribute('aria-label','Оживить страницу. '+ch.title);
@@ -162,21 +169,37 @@ function showCover() {
 }
 // A delayed hand demonstrates the gesture on the object for pre-readers.
 function gestureHint() {
-  if (pointer!==null || game.done) return;
+  if (pointer!==null || game.done || BookMotion.busy) return;
   const wait=clock-idleSince;
-  if (wait<4) return;
-  const phase=(wait-4)%6;
-  if (phase>2.3) return;
+  const requested = clock < demoUntil;
+  if (!requested && wait<2.8) return;
+  const phase = requested ? (clock-demoUntil+4)%2 : (wait-2.8)%5;
+  if (phase>2) return;
   const target=game.selected?.dragTo || game.targets()[0];
   if (!target) return;
-  const u=Math.min(1,Math.max(0,(phase-.32)/1.25));
+  const u=Math.min(1,Math.max(0,(phase-.25)/1.12));
   const smooth=u*u*(3-2*u);
   const goal=target.dragTo || target;
-  const x=target.x+(goal.x-target.x)*smooth;
-  const y=target.y+(goal.y-target.y)*smooth;
+  let x=target.x+(goal.x-target.x)*smooth;
+  let y=target.y+(goal.y-target.y)*smooth;
+  if (game.id==='kitchen' && game.step===2 && !reduced.matches) {
+    x+=Math.sin(u*Math.PI*2)*43;
+    y-=Math.cos(u*Math.PI*2)*15;
+  }
   ctx.save();
-  ctx.globalAlpha=.84*Math.min(1,phase*5,(2.3-phase)*3);
-  ctx.translate(x,y);
+  ctx.globalAlpha=reduced.matches ? .92 : Math.min(1,phase*9,(2-phase)*6);
+  ctx.strokeStyle='#49331f'; ctx.lineWidth=7;
+  ctx.beginPath(); ctx.arc(target.x,target.y,34,0,Math.PI*2); ctx.stroke();
+  ctx.strokeStyle='#ffdc78'; ctx.lineWidth=4; ctx.stroke();
+  if (target.dragTo) {
+    ctx.strokeStyle='#fff5cd'; ctx.lineWidth=5; ctx.setLineDash([9,13]);
+    ctx.beginPath(); ctx.moveTo(target.x,target.y); ctx.lineTo(goal.x,goal.y); ctx.stroke();
+    ctx.setLineDash([]); ctx.strokeStyle='#845623';
+    ctx.beginPath(); ctx.arc(goal.x,goal.y,27,0,Math.PI*2); ctx.stroke();
+    ctx.strokeStyle='#fff5cd'; ctx.lineWidth=3; ctx.stroke();
+  }
+  ctx.translate(reduced.matches ? target.x : x,reduced.matches ? target.y : y);
+  ctx.scale(1.25,1.25);
   ctx.lineJoin='round';
   ctx.strokeStyle='#43352e';
   ctx.fillStyle='#fff5d8';
@@ -204,6 +227,9 @@ function tick(now) {
   ctx.restore();
   const text = game.done ? ch.end : game.instruction;
   if (text && statusLine.textContent !== text) statusLine.textContent=text;
+  const mark = byId('mission-mark');
+  if (mark.textContent !== game.progressLabel) mark.textContent = game.progressLabel || '';
+  byId('hint').hidden = game.done;
   frameId=requestAnimationFrame(tick);
 }
 function startGame() {
@@ -223,6 +249,7 @@ function startGame() {
   byId('repeat').hidden=true;
   statusLine.textContent=game.instruction;
   byId('forward').firstChild.textContent=chapterIndex===chapters.length-1?'Закрыть книгу ':'Читать дальше ';
+  demoUntil=0;
   clock=0;
   idleSince=0;
   lastTick=undefined;
@@ -230,32 +257,31 @@ function startGame() {
   tick(performance.now());
 }
 async function enterScene() {
-  if (phase!=='read' || byId('enter').disabled) return;
+  if (BookMotion.busy || phase!=='read' || byId('enter').disabled) return;
   warmAudio();
   const token=++generation;
   const ch=chapters[chapterIndex];
   byId('enter').disabled=true;
   byId('enter').setAttribute('aria-busy','true');
   try {
-    const images=await loadScene(ch.id);
+    const images=await (chapterImages || loadScene(ch.id));
     if (token!==generation) return;
-    byId('spread').classList.add('fold');
     if (!muted) audio?.rustle(1100,.30,.12);
-    if (!reduced.matches) await new Promise(resolve => setTimeout(resolve,270));
-    if (token!==generation) return;
-    pictures=images;
-    byId('stage-title').textContent=ch.title;
-    setPhase('play');
-    const theatre=byId('theatre');
-    theatre.classList.remove('unfold');
-    void theatre.offsetWidth;
-    theatre.classList.add('unfold');
-    startGame();
-    focusTop(canvas);
+    await BookMotion.unfold(byId('reading-art'),canvas,()=>{
+      pictures=images;
+      byId('stage-title').textContent=ch.title;
+      setPhase('play');
+      startGame();
+      focusTop(canvas);
+    });
   } catch (error) {
     if (token!==generation) return;
-    reading();
+    byId('enter').disabled=false;
+    byId('enter').removeAttribute('aria-busy');
+    chapterImages=null;
+    byId('scene-error')?.remove();
     const notice=document.createElement('p');
+    notice.id='scene-error';
     notice.setAttribute('role','alert');
     notice.textContent='Не удалось открыть сцену. Попробуйте ещё раз.';
     byId('story').append(notice);
@@ -289,20 +315,40 @@ canvas.addEventListener('keydown',event=>{
     if (!event.repeat) { idleSince=clock; warmAudio(); game.assist(); }
   }
 });
-byId('to-cover').onclick=showCover;
-byId('open').onclick=byId('restart').onclick=()=>{chapterIndex=0;reading();};
-byId('previous').onclick=()=>{if(chapterIndex>0){chapterIndex--;reading();}else showCover();};
-byId('to-text').onclick=reading;
-byId('enter').onclick=enterScene;
-byId('repeat').onclick=()=>{if(game?.done){generation++;startGame();focusTop(canvas);}};
-byId('forward').onclick=()=>{
-  if (!game?.done) return;
-  if(chapterIndex+1<chapters.length){chapterIndex++;reading();return;}
-  stopScene();
-  setPhase('end');
-  byId('folio').textContent='';
-  focusTop(byId('end-title'));
+function turnTo(index) {
+  if (BookMotion.busy) return;
+  const visible = {cover:'cover-art',read:'reading-art',play:'canvas',end:'end-art'};
+  const reverse = index<chapterIndex && phase!=='end' || index<0;
+  const chapter=chapters[index];
+  const title=chapter?.title || (index<0?'Колобок':'Вот и сказке конец');
+  const label=chapter ? 'Глава '+(index+1) : '';
+  warmAudio();
+  if (!muted) audio?.rustle(1350,.46,.12);
+  return BookMotion.turn(byId(visible[phase]),title,label,reverse,()=>{
+    if (index<0) { showCover(); return; }
+    if (chapter) { chapterIndex=index; reading(); return; }
+    stopScene();
+    setPhase('end');
+    byId('folio').textContent='';
+    focusTop(byId('end-title'));
+  });
+}
+byId('to-cover').onclick=()=>{if(phase!=='cover') turnTo(-1);};
+byId('open').onclick=byId('restart').onclick=()=>turnTo(0);
+byId('previous').onclick=()=>turnTo(chapterIndex-1);
+byId('to-text').onclick=()=>BookMotion.unfold(canvas,byId('reading-art'),reading);
+byId('enter').onclick=byId('reading-art').onclick=enterScene;
+byId('reading-art').onkeydown=event=>{
+  if (event.key==='Enter'||event.key===' ') {event.preventDefault();enterScene();}
 };
+byId('hint').onclick=()=>{
+  if (!game || game.done) return;
+  demoUntil=clock+4;
+  idleSince=clock;
+  if (game.id==='hare' && game.step===1 && game.demo<0) game.repeatTune();
+};
+byId('repeat').onclick=()=>{if(game?.done){generation++;startGame();focusTop(canvas);}};
+byId('forward').onclick=()=>{if(game?.done)turnTo(chapterIndex+1);};
 byId('sound').onclick=()=>{
   muted=!muted;
   warmAudio();

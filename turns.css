@@ -1,0 +1,27 @@
+/* Detached paper and moving illustration exist only for the duration of a turn. */
+.moving-plate, .turn-space { position: fixed; z-index: 20; pointer-events: none; margin: 0; }
+.moving-plate { object-fit: fill; border-radius: 3px; transform-origin: 0 0; }
+.turn-space { perspective: 1450px; isolation: isolate; overflow: clip; }
+.turn-leaf {
+  position: absolute; inset: 0 0 0 50%; transform-origin: left center;
+  transform-style: preserve-3d; will-change: transform;
+}
+.turn-face {
+  position: absolute; inset: 0; overflow: hidden; border: 1px solid #aa8555;
+  border-radius: 2px 6px 6px 2px; padding: 6%; display: grid; align-content: center;
+  background: linear-gradient(90deg,#d9bc85,#f7e9c9 6%,#fff5df 38%,#f2dfb6);
+  color: #393628; backface-visibility: hidden; -webkit-backface-visibility: hidden;
+  box-shadow: inset 0 0 0 5px #f7eacb, inset 0 0 0 6px #b19159;
+}
+.turn-face::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg,#4c30152e,transparent 25%,#fff8df28 83%,#68491a29);
+}
+.turn-face canvas,.turn-face img { display:block; width:100%; height:auto; border:1px solid #b29e74; }
+.turn-back { transform: rotateY(180deg); text-align:center; }
+.turn-back strong { font: 600 clamp(19px,3vw,42px)/1.16 Literata,Georgia,serif; }
+.turn-back small { margin-bottom:.8em; font: italic 16px Georgia,serif; color:#80592f; }
+#reading-art { cursor:pointer; }
+#reading-art:focus-visible { outline:3px solid #b67a34; outline-offset:3px; }
+.turn-face.printed-page { padding:0; border:0; display:block; text-align:left; box-shadow:none; }
+.printed-page .reading-page { height:100%; }

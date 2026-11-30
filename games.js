@@ -103,6 +103,41 @@ const TaleGame = (() => {
     });
   }
 
+  // The preparation, flight and settling share the same ground anchor.
+  function jumpPose(q,from,to,height) {
+    const flight = clamp((q-.14)/.65);
+    const lift = Math.sin(Math.PI*flight);
+    const pos = mid(from,to,ease(flight));
+    const crouch = q<.14 ? Math.sin(Math.PI*q/.14) : Math.sin(Math.PI*clamp((q-.79)/.21));
+    return {x:pos.x, ground:pos.y, y:pos.y-height*lift+3*crouch, lean:.16*lift-.055*crouch, flight};
+  }
+
+  function landingDust(c,p,q) {
+    const f=clamp((q-.76)/.24);
+    if(f<=0||f>=1)return;
+    c.save();c.globalAlpha=.52*Math.sin(f*Math.PI);
+    for(let i=0;i<5;i++){
+      const side=i%2?-1:1;
+      oval(c,p.x+side*(11+i*3+f*(18+i*5)),p.y-2-9*Math.sin(f*Math.PI),2+i%3,2,'#ac8150');
+    }
+    c.restore();
+  }
+
+  function musicPhrase(c,heard,demoIndex,showDemo) {
+    const colours=['#ee975a','#f7c55e','#bd97cb'];
+    at(c,573,661,0,()=>{
+      shape(c,'M-79 -17 Q-39 -24 7 -18 Q46 -23 78 -16 L68 19 Q31 13 5 20 Q-30 13 -67 20Z','#ffebc1',2.4,'#a7804d');
+      for(let i=0;i<3;i++){
+        const current=showDemo && demoIndex===i;
+        const revealed=i<heard || (showDemo && i<=demoIndex);
+        const x=-43+i*44;
+        if(current)oval(c,x,-1,18,17,'#fff9df',2,'#dfa540');
+        if(revealed)note(c,x-1,6,current?15:13,colours[tune[i]]);
+        else oval(c,x,0,4,4,'#af9878');
+      }
+    });
+  }
+
   const porchPath=[point(736,476),point(709,531),point(657,589),point(778,614),point(1002,660)];
   const stones=[point(465,580),point(624,546),point(806,591)];
   const twigs=[point(492,662),point(619,623),point(783,512)];
@@ -120,16 +155,30 @@ const TaleGame = (() => {
       this.id=id;this.hooks=hooks;this.step=0;this.done=false;this.time=0;
       this.selected=null;this.drag=null;this.anim=null;this.feedback=null;this.placed=new Set();
       this.heard=0;this.demo=-1;this.demoIndex=-1;this.stir=0;
+      this.socketForBoard=new Map();
+      this.reaction=null;
+      this.stirAngle=0;
+      this.stirDirection=0;
+      this.spoonAngle=-1.05;
       this.nextHint();
+    }
+    get progressLabel(){
+      const counts={kitchen:6,porch:5,hare:5,wolf:4,bear:5,fox:5};
+      const total=counts[this.id];
+      let finished=this.step;
+      if(this.id==='kitchen' && this.step>=2)finished=this.step===2?2+Math.min(2,this.stir):5;
+      if(this.id==='hare' && this.step>0)finished=this.step===1?1+Math.min(2,this.heard):4;
+      if(this.id==='bear')finished=this.placed.size+Math.max(0,this.step-1);
+      return Math.min(total,finished+1)+' из '+total;
     }
     instructions(){
       const lists={
-        kitchen:['Смети первую горсть муки в миску.','Смети вторую горсть из сусека.','Размешай муку пальцем по кругу.','Перенеси тесто на сковороду.'],
-        porch:['Подними щеколду на воротах.','Покажи Колобку лавочку.','Куда спрыгнуть с лавки?','Проведи Колобка по дорожке.','Теперь за открытые ворота!'],
-        hare:['Коснись Зайца и послушай лесное эхо.','Повтори песенку на грибах.','Покажи Колобку свободную дорожку.'],
-        wolf:['Перекати Колобка на первый тихий камень.','Найди следующий гладкий камень.','Обойди хрустящие веточки.','Проведи Колобка мимо Волка.'],
-        bear:['Положи доски поперёк двух брёвен.','Проведи Колобка по мостику.'],
-        fox:['Коснись Колобка, чтобы он запел.','Перенеси Колобка на лисий нос.','Коснись Колобка — он допоёт песенку.','Посади Колобка на язычок Лисы.']
+        kitchen:['Возьми муку из ящичка с крылышком и отнеси в голубую миску.','Муки маловато. Перенеси в миску ещё горсть из второго ящика.','Води пальцем по миске или тапай по ней, чтобы замесить тесто.','Переложи комочек теста из миски на сковороду.'],
+        porch:['Коснись щеколды, чтобы открыть ворота.','Коснись лавки под окном — Колобок спрыгнет.','Теперь коснись земли у ножки лавки.','Коснись следа на дорожке перед воротами.','Покажи Колобку тропинку за воротами.'],
+        hare:['Коснись ушка Зайца. Слушай мелодию и смотри, какие грибы отзываются.','Сыграй те же ноты на грибах. Забыл мелодию? Коснись Зайца.','Заяц заслушался. Коснись тропинки у него за спиной.'],
+        wolf:['Коснись первого гладкого камня. На нём можно пройти тихо.','Выбери камень посередине, чтобы ветки не хрустнули.','Найди камень возле Волка. Шагай тише!','Коснись тропинки справа — Волк смотрит в другую сторону.'],
+        bear:['Перенеси дощечки на пустые места между брёвнами.','Коснись лапы Медведя. Пусть он проверит, крепок ли мостик.','Переведи Колобка по мостику к Медведю.'],
+        fox:['Коснись Колобка, чтобы он спел Лисе свою песенку.','Лиса наклонила ушко. Коснись его и послушай ответ.','Лисе плохо слышно. Перенеси Колобка на кончик её носа.','Коснись Колобка на носу — он допоёт песенку.','Лиса высунула язычок. Перенеси на него Колобка.']
       };
       return lists[this.id][this.step]||'Можно читать дальше.';
     }
@@ -156,10 +205,34 @@ const TaleGame = (() => {
         return [target(point(1052,611),'Свободная дорожка',95)];
       }
       if(this.id==='bear'){
-        if(s===1)return [target(point(343,557),'Колобок у мостика',81,point(948,546))];
-        return sources.flatMap((src,i)=>this.placed.has(i)?[]:[{...target(src,'Дощечка',61,sockets[i]),index:i}]);
+        if(s===1)return [target(point(933,334),'Лапа Медведя',90)];
+        if(s===2)return [target(point(343,557),'Колобок у мостика',81,point(948,546))];
+        const vacant=sockets.filter((_,index)=>![...this.socketForBoard.values()].includes(index));
+        return sources.flatMap((src,i)=>this.placed.has(i)?[]:[{...target(src,'Дощечка',61,vacant[0]),index:i}]);
       }
-      return [[target(point(336,520),'Спеть песенку',94)],[target(point(336,520),'Прыгнуть на нос',94,foxNose)],[target(point(foxNose.x,foxNose.y-61),'Спеть с носа',77)],[target(point(foxNose.x,foxNose.y-61),'Прыгнуть на язычок',65,foxTongue)]][s]||[];
+      return [[target(point(336,520),'Спеть песенку',94)],[target(point(930,300),'Послушать Лису',90)],[target(point(336,520),'Прыгнуть на нос',94,foxNose)],[target(point(foxNose.x,foxNose.y-61),'Спеть с носа',77)],[target(point(foxNose.x,foxNose.y-61),'Прыгнуть на язычок',65,foxTongue)]][s]||[];
+    }
+    react(kind,where,duration){
+      this.reaction={kind,where,start:this.time,duration};
+    }
+    reactionStrength(kind,t){
+      if(this.reaction?.kind!==kind)return 0;
+      const elapsed=clamp((t-this.reaction.start)/this.reaction.duration);
+      return Math.sin(elapsed*Math.PI);
+    }
+    closestSocket(p){
+      let nearest=-1, shortest=Infinity;
+      const occupied=new Set(this.socketForBoard.values());
+      for(let i=0;i<sockets.length;i++){
+        if(occupied.has(i))continue;
+        const d=distance(sockets[i],p);
+        if(d<shortest){nearest=i;shortest=d;}
+      }
+      return shortest<88 ? nearest : -1;
+    }
+    canPlace(item,p){
+      if(this.id==='bear' && this.step===0)return this.closestSocket(p)>=0;
+      return distance(item.dragTo,p)<98;
     }
     play(kind){this.hooks.sound?.(kind);}
     pulse(p,color=gold){this.feedback={p,start:this.time,color};}
@@ -170,33 +243,44 @@ const TaleGame = (() => {
     finish(){
       if(this.done)return;this.done=true;this.instruction='';this.hooks.hint?.('');this.play('complete');this.hooks.complete?.();
     }
-    accept(item,destination=null){
+    accept(item,destination=null,wasDragged=false){
       const s=this.step;
       if(this.id==='kitchen'){
-        if(s<2){this.play('flour');this.animate('pour',1.05,()=>this.advance(),{from:point(item.x,item.y),drop:destination||mixing});}
+        if(s<2){this.play('flour');this.animate('pour',1.05,()=>this.advance(),{from:wasDragged?destination:point(item.x-5,item.y-35)});}
         else if(s===2){
-          this.stir++;this.play('stir');this.pulse(mixing);
+          this.stir++;this.play('stir');this.pulse(mixing);this.spoonAngle+=1.38;
           if(this.stir>=3)this.animate('knead',.55,()=>this.advance());
-        }else{this.play('sizzle');this.animate('bake',2.1,()=>this.finish());}
+        }else{this.play('sizzle');this.animate('bake',2.1,()=>this.finish(),{from:wasDragged?destination:mixing});}
       }else if(this.id==='porch'){
         this.play(s?'hop':'wood');this.animate(s?'leap':'latch',s?.90:.72,()=>s===4?this.finish():this.advance());
       }else if(this.id==='hare'){
         if(s===0){this.advance();this.repeatTune();}
         else if(s===1){
           this.strike(tune[this.heard]);this.heard++;
-          if(this.heard===3)this.animate('song',.68,()=>this.advance());
+          if(this.heard===3)this.animate('song',.95,()=>this.advance());
         }else{this.play('hop');this.animate('escape',1.6,()=>this.finish());}
       }else if(this.id==='wolf'){
         this.play('hop');this.animate('stone',.93,()=>s===3?this.finish():this.advance());
       }else if(this.id==='bear'){
-        if(s===0){this.play('wood');this.animate('place',.5,()=>{this.placed.add(item.index);if(this.placed.size===3)this.advance();},{item,drop:destination||null});}
+        if(s===0){
+          const slot=this.closestSocket(destination||item.dragTo);
+          if(slot<0)return;
+          const from=wasDragged?destination:sources[item.index];
+          this.play('wood');
+          this.animate('place',.52,()=>{
+            this.placed.add(item.index);this.socketForBoard.set(item.index,slot);
+            if(this.placed.size===3)this.advance();
+          },{item,slot,from});
+        }else if(s===1){
+          this.animate('test',1.72,()=>this.advance());
+        }
         else{this.play('hop');this.animate('cross',1.9,()=>this.finish());}
       }else{
-        this.play(s===0||s===2?'song':'hop');
-        this.animate(['sing','nose','sing','bite'][s],[1.45,1.25,1.36,1.35][s],()=>s===3?this.finish():this.advance(),{chomp:false});
+        this.play(s===0||s===3?'song':s===1?'rustle':'hop');
+        this.animate(['sing','listen','nose','sing','bite'][s],[1.45,1.18,1.25,1.36,1.35][s],()=>s===4?this.finish():this.advance(),{chomp:false});
       }
     }
-    repeatTune(){this.demo=0;this.demoIndex=-1;this.heard=0;this.instruction='Послушай три ноты.';this.hooks.hint?.(this.instruction);}
+    repeatTune(){this.demo=0;this.demoIndex=-1;this.heard=0;this.instruction='Сейчас играет Заяц. Запомни три гриба по порядку.';this.hooks.hint?.(this.instruction);}
     strike(index){this.play(['low','mid','high'][index]);this.pulse(point(shrooms[index].x,shrooms[index].y-65),['#ed8652','#f7bf4c','#b581cc'][index]);}
     assist(){const item=this.targets()[0];if(item)this.accept(item);}
     pointer(type,x,y){
@@ -204,30 +288,51 @@ const TaleGame = (() => {
       const p=point(x,y);
       if(type==='cancel'){this.drag=null;this.selected=null;return;}
       if(type==='down'){
-        if(this.selected&&distance(this.selected.dragTo,p)<100){this.accept(this.selected,p);return;}
+        if(this.selected&&this.canPlace(this.selected,p)){this.accept(this.selected,p);return;}
         const item=this.targets().find(a=>distance(a,p)<a.r);
-        if(item){this.drag={item,start:p,p,last:p,path:0};return;}
+        if(item){this.drag={item,start:p,p,last:p,travel:0};this.stirAngle=0;this.stirDirection=0;return;}
         if(this.id==='hare'&&this.step===1&&this.demo<0){
           if(distance(p,point(939,355))<105){this.repeatTune();return;}
           const index=shrooms.findIndex(a=>distance(point(a.x,a.y-45),p)<69);
-          if(index>=0){this.strike(index);this.repeatTune();}
+          if(index>=0){
+            this.strike(index);this.react('wrongNote',shrooms[index],.82);this.repeatTune();
+            this.instruction='Попробуем вместе. Заяц сыграет ещё раз.';
+            this.hooks.hint?.(this.instruction);
+          }
         }
-        if(this.id==='wolf'&&twigs.some(a=>distance(a,p)<65)){this.play('rustle');this.pulse(p,'#fac16a');}
+        if(this.id==='wolf'&&twigs.some(a=>distance(a,p)<65)){this.play('rustle');this.react('snap',p,1.08);this.instruction='Хруст! Волк прислушался. Коснись гладкого камня.';this.hooks.hint?.(this.instruction);}
         return;
       }
       if(!this.drag)return;
       const d=this.drag;
-      d.path+=distance(p,d.last);d.last=p;d.p=p;
-      if(type==='move'&&this.id==='kitchen'&&this.step===2&&d.path>92&&distance(p,mixing)<112){
-        d.path=0;this.accept(d.item);return;
+      const previous=d.last;
+      d.travel+=distance(p,previous);d.last=p;d.p=p;
+      if(type==='move'&&this.id==='kitchen'&&this.step===2){
+        const radius=distance(p,mixing);
+        if(radius>13&&radius<112&&distance(previous,mixing)>13){
+          const current=Math.atan2(p.y-mixing.y,p.x-mixing.x);
+          const before=Math.atan2(previous.y-mixing.y,previous.x-mixing.x);
+          const delta=Math.atan2(Math.sin(current-before),Math.cos(current-before));
+          if(Math.sign(delta)!==this.stirDirection && Math.abs(delta)>.09)this.stirAngle=0;
+          if(Math.abs(delta)>.01){
+            this.stirDirection=Math.sign(delta);
+            this.stirAngle+=Math.abs(delta);this.spoonAngle=current;
+          }
+          if(this.stirAngle>Math.PI*.83){this.stirAngle=0;this.accept(d.item);}
+        }
+        return;
       }
       if(type!=='up')return;
       this.drag=null;
       if(d.item.dragTo){
-        if(distance(p,d.item.dragTo)<98)this.accept(d.item,p);
+        if(this.canPlace(d.item,p))this.accept(d.item,p,true);
         else if(distance(d.start,p)<35){this.selected=d.item;this.pulse(d.item.dragTo);}
-        else this.selected=null;
-      }else if(distance(p,d.item)<d.item.r+42)this.accept(d.item);
+        else {
+          this.selected=d.item;this.pulse(d.item.dragTo,cream);
+          this.instruction='Коснись подсвеченного места, чтобы закончить движение.';
+          this.hooks.hint?.(this.instruction);
+        }
+      }else if(distance(p,d.item)<d.item.r+42 && !(this.id==='kitchen'&&this.step===2&&d.travel>35))this.accept(d.item);
     }
     draw(c,im,t,dt){
       this.time=t;
@@ -236,7 +341,12 @@ const TaleGame = (() => {
         if(i>=0&&i<3&&i!==this.demoIndex){this.demoIndex=i;this.strike(tune[i]);}
         if(this.demo>=2.65){this.demo=-1;this.nextHint();}
       }
+      if(this.reaction&&t>=this.reaction.start+this.reaction.duration){
+        this.reaction=null;
+        if(!this.anim&&!this.done&&this.demo<0)this.nextHint();
+      }
       const a=this.anim;
+      if(a?.kind==='test'&&!a.impact&&a.age>.69){a.impact=true;this.play('wood');this.pulse(sockets[2]);}
       if(a){a.age=Math.min(a.duration,a.age+Math.min(.12,dt));if(a.kind==='bite'&&!a.chomp&&a.age>.72){a.chomp=true;this.play('chomp');}}
       const q=a?clamp(a.age/a.duration):0;
       c.save();this[this.id](c,im,t,a,q);
@@ -260,7 +370,8 @@ const TaleGame = (() => {
     }
     kitchen(c,im,t,a,q){
       const s=this.step;const baking=a?.kind==='bake';
-      actor(c,im,'grandpa','idle',t+.9,1060,573,258);
+      const proud=baking?Math.sin(Math.PI*clamp((q-.48)/.52)):0;
+      actor(c,im,'grandpa',proud?'act':'idle',t+.9,1060,573,258,-.045*proud);
       actor(c,im,'grandma',a||this.drag?'act':'idle',t,437,570,393);
       shape(c,'M98 528 L1093 521 L1191 568 L1176 596 L87 597Z','#c68950');
       shape(c,'M97 597 L121 597 L118 699 L93 699Z M1100 597 L1127 597 L1128 698 L1101 698Z','#ad7348');
@@ -273,19 +384,25 @@ const TaleGame = (() => {
         if(this.drag&&distance(this.drag.start,this.drag.p)>14)pos=this.drag.p;
         if(a?.kind==='pour'){
           const end=point(mixing.x-14,mixing.y-71);
-          pos=a.drop&&distance(a.drop,mixing)<100 ? end : mid(pos,end,ease(q*1.8));
+          pos=mid(a.from,end,ease(q*1.8));
           pos.y-=15*Math.sin(q*Math.PI);
-          if(q>.20)grains(c,pos.x+16,pos.y+12,58,t);
+          if(q>.43)grains(c,pos.x+16,pos.y+12,58,t);
         }
         brush(c,pos.x,pos.y,Math.sin(t*2)*.04+(a?.kind==='pour'?q*.33:0));
       }else if(!baking&&!this.done){
         const k=s===2?this.stir:3;
         const cyc=this.drag?this.drag.p:point(mixing.x+8*Math.sin(k),mixing.y-7);
+        if(s===2){
+          const spoon=point(mixing.x+40*Math.cos(this.spoonAngle),mixing.y-13+9*Math.sin(this.spoonAngle));
+          at(c,spoon.x,spoon.y,.36*Math.sin(this.spoonAngle),()=>{
+            shape(c,'M-5 -3 Q-8 -14 -3 -20 L13 -61 Q19 -65 21 -58 L5 -15 Q12 -2 1 4Z','#ce9550',2.3);
+          });
+        }
         if(s===3&&this.drag)oval(c,cyc.x,cyc.y,33,24,'#f3bf79',3);
         else at(c,mixing.x,mixing.y-6,0,()=>{for(let i=0;i<k;i++)shape(c,`M${-32+i*18} 2 q7 -9 14 -3`,null,2.5,'#bc8d50');});
       }
       if(baking||this.done){
-        const f=this.done?1:q;const pos=mid(mixing,cooking,ease(f*2.4));
+        const f=this.done?1:q;const pos=mid(a?.from||mixing,cooking,ease(f*2.4));
         if(f<.48)oval(c,pos.x,pos.y-22-85*Math.sin(Math.PI*clamp(f/.48)),33,26,'#edb771',3);
         else{
           const jump=clamp((f-.68)/.32);
@@ -312,33 +429,44 @@ const TaleGame = (() => {
       });
       const idx=Math.max(0,s-1);
       const pos=this.done?porchPath[4]:(a&&s>0?mid(porchPath[idx],porchPath[s],ease(q)):porchPath[idx]);
-      const hop=a&&s>0?Math.sin(Math.PI*q):0;
+      const hop=a&&s>0?jumpPose(q,porchPath[idx],porchPath[s],74):null;
       const size=mix(85,139,clamp((pos.y-476)/156));
-      if(s>0)shadow(c,pos.x,pos.y,size);
-      actor(c,im,'bun',a?'walk':'idle',t,pos.x,pos.y-80*hop,size,hop*.35);
+      if(s>0)shadow(c,hop?.x??pos.x,hop?.ground??pos.y,size);
+      actor(c,im,'bun',hop?'walk':'idle',t,hop?.x??pos.x,hop?.y??pos.y,size,hop?.lean??0);
+      if(hop)landingDust(c,porchPath[s],q);
       if(s>0&&!this.done&&!a){const next=porchPath[s];oval(c,next.x,next.y+5,33,7,null,2.5,'#ebbf6b');}
     }
     hare(c,im,t,a,q){
       const leave=a?.kind==='escape'?ease(q):this.done?1:0;
-      shadow(c,958,585,345);actor(c,im,'hare',this.demo>=0||a?'act':'idle',t,958,585,345);
+      const conducting=this.demo>=0 ? Math.sin(Math.PI*clamp(((this.demo-.25)%.72)/.6)) : 0;
+      const bow=a?.kind==='song'?Math.sin(q*Math.PI):0;
+      shadow(c,958,585,345);actor(c,im,'hare',this.demo>=0||a?'act':'idle',t,958,585,345,-.045*conducting-.09*bow);
       const x=mix(280,1106,leave);
-      shadow(c,x,618,165);actor(c,im,'bun',leave?'walk':this.step===1?'act':'idle',t,x,618-47*Math.abs(Math.sin(leave*Math.PI*2)),165,leave*Math.PI*2);
+      shadow(c,x,618,165);actor(c,im,'bun',a?.kind==='escape'?'walk':this.step===1?'act':'idle',t,x,618-47*Math.abs(Math.sin(leave*Math.PI*2)),165,leave*Math.PI*2);
       shrooms.forEach((p,i)=>{
         const glow=this.feedback&&distance(this.feedback.p,point(p.x,p.y-65))<2?1-clamp((t-this.feedback.start)/.55):0;
         mushroom(c,p.x,p.y,i,glow);
         if(glow)note(c,p.x+16,p.y-86-40*(1-glow),24+8*glow,['#f7a538','#ffe564','#bf9cda'][i]);
       });
-      if(this.step===1){for(let i=0;i<3;i++)oval(c,535+i*24,656,6,6,i<this.heard?gold:'#ded2b6',1.8);}
+      if(this.step===1)musicPhrase(c,this.heard,this.demoIndex,this.demo>=0);
       if(this.step===2&&!this.done&&!a){oval(c,1010,599,43,10,null,3,'#e8ba69');}
     }
     wolf(c,im,t,a,q){
-      const s=this.step;const onTwig=this.feedback&&(t-this.feedback.start)<.5&&twigs.some(v=>distance(v,this.feedback.p)<65);
-      shadow(c,916,517,325);actor(c,im,'wolf',onTwig||a?'act':'idle',t,916,517,325);
-      twigs.forEach((p,i)=>branch(c,p.x,p.y,i===1?.82:.68));
+      const s=this.step,wake=this.reactionStrength('snap',t);
+      shadow(c,916,517,325);actor(c,im,'wolf',wake?'act':'idle',t,916-8*wake,517,325,-.088*wake);
+      twigs.forEach((p,i)=>{
+        const disturbed=wake&&distance(p,this.reaction.where)<75;
+        const twitch=disturbed ? 5*wake*Math.sin((t-this.reaction.start)*28) : 0;
+        branch(c,p.x,p.y+twitch,i===1?.82:.68);
+        if(disturbed){at(c,p.x,p.y-25,0,()=>{c.globalAlpha=wake;shape(c,'M-23 -4 l-9 -12 M-3 -8 l1 -15 M17 -6 l12 -12',null,4,'#ac692f');});}
+      });
       stones.forEach((p,i)=>{stone(c,p.x,p.y,51,i<s);});
       const route=[point(244,618),...stones,point(1063,613)];
       const pos=this.done?route[4]:a?mid(route[s],route[s+1],ease(q)):route[s];
-      shadow(c,pos.x,pos.y,138);actor(c,im,'bun',a?'walk':'idle',t,pos.x,pos.y-8-75*(a?Math.sin(q*Math.PI):0),138,a?.kind==='stone'?.25*Math.sin(q*Math.PI):0);
+      const hop=a?jumpPose(q,route[s],route[s+1],67):null;
+      shadow(c,hop?.x??pos.x,hop?.ground??pos.y,138);
+      actor(c,im,'bun',a?'walk':'idle',t,hop?.x??pos.x,(hop?.y??pos.y)-8,138,hop?.lean??-.06*wake);
+      if(hop)landingDust(c,route[s+1],q);
       if(s===3&&!this.done&&!a)oval(c,1052,615,35,9,null,2.5,'#dcb165');
     }
     bear(c,im,t,a,q){
@@ -359,33 +487,47 @@ const TaleGame = (() => {
       });
       const sourceDrag=this.drag?.item?.index;
       for(let i=0;i<3;i++){
-        const placed=this.placed.has(i);let p=placed?sockets[i]:sources[i];let angle=placed?-.13:-1.17+(i%2)*.14;
-        if(a?.kind==='place'&&a.item.index===i){const end=sockets[i];p=a.drop?end:mid(p,end,ease(q));angle=mix(angle,-.13,ease(q));}
+        const placed=this.placed.has(i);const slot=this.socketForBoard.get(i);
+        const dip=a?.kind==='test' ? 6*Math.sin(Math.PI*clamp((q-.4)/.38)) : 0;
+        let p=placed?point(sockets[slot].x,sockets[slot].y+dip*(slot+1)/3):sources[i];let angle=placed?-.13:-1.17+(i%2)*.14;
+        if(a?.kind==='place'&&a.item.index===i){const end=sockets[a.slot];p=mid(a.from,end,ease(q));angle=mix(-.27,-.13,ease(q));}
         else if(sourceDrag===i){p=this.drag.p;angle=-.13;}
         board(c,p.x,p.y,angle,i);
         if(placed){tie(c,p.x-4,p.y-43,true);tie(c,p.x+5,p.y+38,true);}
       }
-      shadow(c,1001,510,285);actor(c,im,'bear',a?'act':'idle',t,1001,510,285);
+      const test=a?.kind==='test'?Math.sin(Math.PI*q)**2:0;
+      const bearX=1001-174*test, bearY=510+38*test;
+      shadow(c,bearX,bearY,285);actor(c,im,'bear',test?'walk':a?'act':'idle',t,bearX,bearY-11*Math.sin(test*Math.PI),285,-.058*test);
       const f=this.done?1:a?.kind==='cross'?ease(q):0;
       const p=mid(point(343,611),point(959,570),f);
       const bunHeight=153;
-      shadow(c,p.x,p.y,bunHeight);actor(c,im,'bun',f>0?'walk':'idle',t,p.x,p.y-19*Math.abs(Math.sin(f*Math.PI*4)),bunHeight);
-      if(this.selected?.index!=null||sourceDrag!=null){
-        const dest=sockets[this.selected?.index??sourceDrag];c.save();c.globalAlpha=.58;at(c,dest.x,dest.y,-.13,()=>{c.setLineDash([10,7]);shape(c,'M-21 -62 L23 -62 L23 63 L-21 63Z',null,4,'#fff2ac');});c.restore();
+      shadow(c,p.x,p.y,bunHeight);actor(c,im,'bun',a?.kind==='cross'?'walk':'idle',t,p.x,p.y-19*Math.abs(Math.sin(f*Math.PI*4)),bunHeight);
+      if(sources.length!==this.placed.size){
+        const holding=this.selected?.index!=null || sourceDrag!=null;
+        const occupied=new Set(this.socketForBoard.values());
+        for(let i=0;i<sockets.length;i++){
+          if(occupied.has(i))continue;
+          const dest=sockets[i];c.save();c.globalAlpha=holding?.78:.38;
+          at(c,dest.x,dest.y,-.13,()=>{c.setLineDash([9,7]);shape(c,'M-21 -62 L23 -62 L23 63 L-21 63Z',holding?'#f8eca855':null,3.8,'#fff2ac');});c.restore();
+        }
       }
     }
     fox(c,im,t,a,q){
       const s=this.step;const bite=a?.kind==='bite';const swallowed=this.done||bite&&q>.79;
-      shadow(c,936,618,387);actor(c,im,'fox',s>=2||a?'act':'idle',t+.6,936,618,387);
-      if(s===3&&!swallowed){
+      const listen=a?.kind==='listen'?Math.sin(q*Math.PI):0;
+      shadow(c,936,618,387);actor(c,im,'fox',s>=3||a?'act':'idle',t+.6,936-9*listen,618,387,-.10*listen);
+      if(listen>.06){
+        c.save();c.globalAlpha=listen;at(c,827,330,0,()=>{shape(c,'M0 -9 q-10 7 -8 19 M-10 -17 q-16 13 -15 34',null,3.4,'#9b6937');});c.restore();
+      }
+      if(s===4&&!swallowed){
         const reach=bite?1-ease((q-.57)/.22):1;
         at(c,foxTongue.x+25,foxTongue.y,0,()=>{c.scale(Math.max(.05,reach),1);shape(c,'M10 -5 Q-3 -2 -29 -8 Q-46 -14 -48 -3 Q-47 9 -32 11 Q-4 14 10 2Z','#e78681',2.6);});
       }
       if(swallowed)return;
-      let p=s>=2?foxNose:point(336,591),h=s>=2?89:150;
+      let p=s>=3?foxNose:point(336,591),h=s>=3?89:150;
       if(a?.kind==='nose'){p=mid(point(336,591),foxNose,ease(q));p.y-=136*Math.sin(q*Math.PI);h=mix(150,89,ease(q));}
       if(bite){const u=clamp(q/.64);p=mid(foxNose,foxTongue,ease(u));p.y-=39*Math.sin(u*Math.PI);h=89*(1-ease((q-.61)/.18));}
-      if(s<2)shadow(c,p.x,591,150);
+      if(s<3)shadow(c,p.x,591,150);
       actor(c,im,'bun',a?.kind==='sing'?'act':'idle',t,p.x,p.y,h);
       if(a?.kind==='sing'){
         for(let i=0;i<3;i++){const f=clamp(q*1.55-i*.21);if(f>0&&f<1){c.save();c.globalAlpha=Math.sin(f*Math.PI);note(c,p.x+h*.30+f*(74+i*8),p.y-h*.72-54*f,19+i*4,['#edb949','#b76e74','#73aca5'][i]);c.restore();}}
