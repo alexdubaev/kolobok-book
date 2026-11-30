@@ -1,0 +1,314 @@
+'use strict';
+
+class Sounds {
+  constructor() {
+    const AudioEngine = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!AudioEngine) return;
+    this.engine = new AudioEngine();
+    this.master = this.engine.createGain();
+    this.master.gain.value = .62;
+    this.master.connect(this.engine.destination);
+    this.noise = this.engine.createBuffer(1, this.engine.sampleRate * .6, this.engine.sampleRate);
+    const samples = this.noise.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+  }
+
+  level(silent) {
+    if (this.engine) this.master.gain.setTargetAtTime(silent ? 0 : .62, this.engine.currentTime, .015);
+  }
+
+  tune(frequency, duration, volume, tilt = 0, type = 'sine') {
+    if (!this.engine) return;
+    const now = this.engine.currentTime;
+    const osc = this.engine.createOscillator();
+    const gain = this.engine.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(frequency, now);
+    osc.frequency.exponentialRampToValueAtTime(frequency + tilt, now + duration);
+    gain.gain.setValueAtTime(.0002, now);
+    gain.gain.exponentialRampToValueAtTime(volume, now + .018);
+    gain.gain.exponentialRampToValueAtTime(.0002, now + duration);
+    osc.connect(gain).connect(this.master);
+    osc.start(now);
+    osc.stop(now + duration);
+  }
+
+  rustle(frequency, duration, volume) {
+    if (!this.engine) return;
+    const now = this.engine.currentTime;
+    const wave = this.engine.createBufferSource();
+    const filter = this.engine.createBiquadFilter();
+    const gain = this.engine.createGain();
+    wave.buffer = this.noise;
+    filter.type = 'bandpass';
+    filter.frequency.value = frequency;
+    filter.Q.value = 1.15;
+    gain.gain.setValueAtTime(.0002, now);
+    gain.gain.exponentialRampToValueAtTime(volume, now + .029);
+    gain.gain.exponentialRampToValueAtTime(.0002, now + duration);
+    wave.connect(filter).connect(gain).connect(this.master);
+    wave.start(now);
+    wave.stop(now + duration);
+  }
+}
+
+function warmAudio() {
+  if (muted) return;
+  audio ??= new Sounds();
+  if (audio.engine?.state === 'suspended') audio.engine.resume().catch(() => {});
+}
+
+const byId = id => document.getElementById(id);
+const canvas = byId('canvas');
+const ctx = canvas.getContext('2d');
+const statusLine = byId('status');
+const chapterSets = {
+  kitchen:['bg-kitchen','grandma','grandpa','bun'], porch:['bg-porch','bun'],
+  hare:['bg-grove','hare','bun'], wolf:['bg-pines','wolf','bun'],
+  bear:['bg-ferns','bear','bun'], fox:['bg-foxglade','fox','bun']
+};
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+let chapterIndex = 0;
+let phase = 'cover';
+let generation = 0;
+let frameId = 0;
+let game = null;
+let pointer = null;
+let clock = 0;
+let idleSince = 0;
+let lastTick;
+let pictures = {};
+let muted = false;
+let audio;
+
+function soundEffect(kind) {
+  if (muted || !audio?.engine) return;
+  if (kind === 'song') {
+    const phrase = [392,440,523.25,493.88,392];
+    const sceneToken = generation;
+    phrase.forEach((note,index) => {
+      setTimeout(() => {
+        if (generation === sceneToken && !muted) audio.tune(note,index===4?.36:.21,.095,-4,'triangle');
+      },index*208);
+    });
+    return;
+  }
+  const notes = {low:349.23,mid:440,high:523.25,wood:178,hop:210,stir:380,splash:510,chomp:120,complete:659};
+  if (['flour','stir','sizzle','rustle','splash'].includes(kind)) {
+    audio.rustle(kind === 'sizzle' ? 3100 : 1180, kind === 'sizzle' ? .5 : .22, .22);
+  }
+  if (notes[kind]) {
+    const melodic = ['low','mid','high','complete'].includes(kind);
+    audio.tune(notes[kind], melodic ? .38 : .14, melodic ? .11 : .08, melodic ? 0 : -55, 'triangle');
+  }
+}
+function imageSource(key) {
+  return globalThis.embeddedArt?.[key] ?? 'assets/' + key + '.webp';
+}
+async function loadScene(id) {
+  const [bg,...cast] = chapterSets[id];
+  const keys = [bg,...cast.flatMap(actorAssets)];
+  return Object.fromEntries(await Promise.all(keys.map(async key => {
+    const img = new Image();
+    img.src = imageSource(key);
+    await img.decode();
+    return [key,img];
+  })));
+}
+function stopScene() {
+  generation++;
+  cancelAnimationFrame(frameId);
+  if (pointer !== null && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+  pointer = null;
+  game = null;
+  pictures = {};
+  byId('enter').disabled = false;
+  byId('enter').removeAttribute('aria-busy');
+  byId('spread').classList.remove('fold');
+}
+function setPhase(value) {
+  phase = value;
+  byId('book').dataset.phase = value;
+  for (const [id,match] of [['cover','cover'],['spread','read'],['theatre','play'],['ending','end']]) byId(id).hidden = value !== match;
+}
+function focusTop(el) {
+  window.scrollTo({top:0,behavior:'instant'});
+  el.focus({preventScroll:true});
+}
+function reading() {
+  stopScene();
+  setPhase('read');
+  const ch = chapters[chapterIndex];
+  byId('book').dataset.chapter = ch.id;
+  byId('chapter-title').textContent = ch.title;
+  byId('story').replaceChildren(...ch.text.split('\n\n').map(text => {
+    const p = document.createElement('p');
+    if (text.includes('\n')) p.className = 'verse';
+    p.textContent = text;
+    return p;
+  }));
+  byId('reading-art').src = imageSource(ch.art);
+  byId('picture-folio').textContent = String(chapterIndex+1);
+  byId('folio').textContent = (chapterIndex+1)+' / '+chapters.length;
+  byId('enter').setAttribute('aria-label','Оживить страницу. '+ch.title);
+  focusTop(byId('chapter-title'));
+}
+function showCover() {
+  stopScene();
+  setPhase('cover');
+  chapterIndex=0;
+  byId('folio').textContent='';
+  focusTop(byId('cover-title'));
+}
+// A delayed hand demonstrates the gesture on the object for pre-readers.
+function gestureHint() {
+  if (pointer!==null || game.done) return;
+  const wait=clock-idleSince;
+  if (wait<4) return;
+  const phase=(wait-4)%6;
+  if (phase>2.3) return;
+  const target=game.selected?.dragTo || game.targets()[0];
+  if (!target) return;
+  const u=Math.min(1,Math.max(0,(phase-.32)/1.25));
+  const smooth=u*u*(3-2*u);
+  const goal=target.dragTo || target;
+  const x=target.x+(goal.x-target.x)*smooth;
+  const y=target.y+(goal.y-target.y)*smooth;
+  ctx.save();
+  ctx.globalAlpha=.84*Math.min(1,phase*5,(2.3-phase)*3);
+  ctx.translate(x,y);
+  ctx.lineJoin='round';
+  ctx.strokeStyle='#43352e';
+  ctx.fillStyle='#fff5d8';
+  ctx.lineWidth=3.5;
+  ctx.beginPath();
+  ctx.moveTo(2,25);ctx.lineTo(-3,9);ctx.bezierCurveTo(-6,-1,3,-4,7,4);
+  ctx.lineTo(14,20);ctx.bezierCurveTo(17,13,22,16,24,20);
+  ctx.bezierCurveTo(29,15,33,20,35,24);ctx.bezierCurveTo(43,23,46,35,41,43);
+  ctx.lineTo(33,53);ctx.lineTo(17,55);ctx.lineTo(-4,39);
+  ctx.bezierCurveTo(-14,29,-7,21,2,25);ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.restore();
+}
+function tick(now) {
+  if (phase !== 'play' || !game) return;
+  const dt = lastTick === undefined ? 0 : Math.min(.07,(now-lastTick)/1000);
+  lastTick = now;
+  clock += dt;
+  const ch = chapters[chapterIndex];
+  ctx.save();
+  ctx.drawImage(pictures[chapterSets[ch.id][0]],0,0,1280,720);
+  if (!reduced.matches) drawBookAir(ctx,ch.id,clock,false);
+  game.draw(ctx,pictures,clock,dt);
+  if (!reduced.matches) drawBookAir(ctx,ch.id,clock,true);
+  gestureHint();
+  ctx.restore();
+  const text = game.done ? ch.end : game.instruction;
+  if (text && statusLine.textContent !== text) statusLine.textContent=text;
+  frameId=requestAnimationFrame(tick);
+}
+function startGame() {
+  const ch = chapters[chapterIndex];
+  const token = generation;
+  game = new TaleGame(ch.id,{
+    sound:soundEffect,
+    hint(text) { if (token===generation) statusLine.textContent=text; },
+    complete() {
+      if (token!==generation || phase!=='play') return;
+      byId('forward').hidden=false;
+      byId('repeat').hidden=false;
+      statusLine.textContent=ch.end;
+    }
+  });
+  byId('forward').hidden=true;
+  byId('repeat').hidden=true;
+  statusLine.textContent=game.instruction;
+  byId('forward').firstChild.textContent=chapterIndex===chapters.length-1?'Закрыть книгу ':'Читать дальше ';
+  clock=0;
+  idleSince=0;
+  lastTick=undefined;
+  cancelAnimationFrame(frameId);
+  tick(performance.now());
+}
+async function enterScene() {
+  if (phase!=='read' || byId('enter').disabled) return;
+  warmAudio();
+  const token=++generation;
+  const ch=chapters[chapterIndex];
+  byId('enter').disabled=true;
+  byId('enter').setAttribute('aria-busy','true');
+  try {
+    const images=await loadScene(ch.id);
+    if (token!==generation) return;
+    byId('spread').classList.add('fold');
+    if (!muted) audio?.rustle(1100,.30,.12);
+    if (!reduced.matches) await new Promise(resolve => setTimeout(resolve,270));
+    if (token!==generation) return;
+    pictures=images;
+    byId('stage-title').textContent=ch.title;
+    setPhase('play');
+    const theatre=byId('theatre');
+    theatre.classList.remove('unfold');
+    void theatre.offsetWidth;
+    theatre.classList.add('unfold');
+    startGame();
+    focusTop(canvas);
+  } catch (error) {
+    if (token!==generation) return;
+    reading();
+    const notice=document.createElement('p');
+    notice.setAttribute('role','alert');
+    notice.textContent='Не удалось открыть сцену. Попробуйте ещё раз.';
+    byId('story').append(notice);
+    console.error(error);
+  }
+}
+function point(event) {
+  const box=canvas.getBoundingClientRect();
+  return [(event.clientX-box.left)*1280/box.width,(event.clientY-box.top)*720/box.height];
+}
+canvas.addEventListener('pointerdown',event=>{
+  if (!game || game.done || pointer!==null || event.button!==0) return;
+  warmAudio();
+  idleSince=clock;
+  pointer=event.pointerId;
+  canvas.setPointerCapture(pointer);
+  game.pointer('down',...point(event));
+});
+canvas.addEventListener('pointermove',event=>{
+  if (pointer===event.pointerId && game) game.pointer('move',...point(event));
+});
+function release(event) {
+  if (pointer!==event.pointerId) return;
+  pointer=null;
+  game?.pointer(event.type==='pointerup'?'up':'cancel',...point(event));
+}
+for (const name of ['pointerup','pointercancel','lostpointercapture']) canvas.addEventListener(name,release);
+canvas.addEventListener('keydown',event=>{
+  if (game && !game.done && ['Enter',' '].includes(event.key)) {
+    event.preventDefault();
+    if (!event.repeat) { idleSince=clock; warmAudio(); game.assist(); }
+  }
+});
+byId('to-cover').onclick=showCover;
+byId('open').onclick=byId('restart').onclick=()=>{chapterIndex=0;reading();};
+byId('previous').onclick=()=>{if(chapterIndex>0){chapterIndex--;reading();}else showCover();};
+byId('to-text').onclick=reading;
+byId('enter').onclick=enterScene;
+byId('repeat').onclick=()=>{if(game?.done){generation++;startGame();focusTop(canvas);}};
+byId('forward').onclick=()=>{
+  if (!game?.done) return;
+  if(chapterIndex+1<chapters.length){chapterIndex++;reading();return;}
+  stopScene();
+  setPhase('end');
+  byId('folio').textContent='';
+  focusTop(byId('end-title'));
+};
+byId('sound').onclick=()=>{
+  muted=!muted;
+  warmAudio();
+  audio?.level(muted);
+  byId('sound').setAttribute('aria-pressed',String(!muted));
+};
+byId('cover-art').src=imageSource('cover');
+byId('seal').src=imageSource('bun');
+byId('end-art').src=imageSource('ending-art');
