@@ -1,0 +1,8 @@
+.curl-layer { position:absolute; inset:0; z-index:12; pointer-events:none; isolation:isolate; overflow:hidden; border-radius:6px 12px 12px 6px; contain:layout paint; }
+.curl-patch,.curl-light { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.curl-patch { overflow:hidden; }
+.curl-surface { position:absolute; inset:0; width:100%; height:100%; margin:0; transform-origin:0 0; box-shadow:none; }
+.curl-reading-art { display:block; width:100%; aspect-ratio:16/9; height:auto; object-fit:contain; background:#f3e5c4; box-shadow:0 0 0 1px #7a694f,0 0 0 5px #f7ebd1,0 0 0 6px #bc9d71,0 7px 12px #69503128; }
+@media (orientation:portrait) and (max-width:760px) {
+  .curl-reading-art { width:min(100%,46svh); }
+}

@@ -14,10 +14,12 @@
   <title>Колобок — живая книга</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="turns.css">
+  <link rel="stylesheet" href="curl.css">
   <script defer src="story.js"></script>
   <script defer src="actor-data.js"></script>
   <script defer src="ambience.js"></script>
   <script defer src="games.js"></script>
+  <script defer src="curl-sheet.js"></script>
   <script defer src="book-motion.js"></script>
   <script defer src="app.js"></script>
 </head>
@@ -82,6 +84,8 @@
           <button type="button" class="primary" id="restart">Прочитать ещё раз</button>
         </div>
       </section>
+      <button type="button" class="curl-handle" data-side="left" aria-label="Перелистнуть назад" title="Потяни край страницы"></button>
+      <button type="button" class="curl-handle" data-side="right" aria-label="Перелистнуть вперёд" title="Потяни край страницы"></button>
     </div>
     <noscript>Включите JavaScript, чтобы открыть книгу.</noscript>
   </main>
