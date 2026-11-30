@@ -13,10 +13,12 @@
   <!-- pwa:end -->
   <title>Колобок — живая книга</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="turns.css">
   <script defer src="story.js"></script>
   <script defer src="actor-data.js"></script>
   <script defer src="ambience.js"></script>
   <script defer src="games.js"></script>
+  <script defer src="book-motion.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -54,7 +56,7 @@
           </div>
         </div>
         <figure class="picture-page">
-          <img id="reading-art" alt="">
+          <img id="reading-art" role="button" tabindex="0" aria-label="Оживить иллюстрацию" alt="">
           <span class="picture-folio" id="picture-folio" aria-hidden="true"></span>
         </figure>
       </article>
@@ -67,7 +69,8 @@
         </div>
         <div class="theatre-bar">
           <button type="button" class="quiet-button" id="to-text"><span aria-hidden="true">←</span> К тексту</button>
-          <p id="status" role="status" aria-live="polite"></p>
+          <div class="mission"><span id="mission-mark"></span><p id="status" role="status" aria-live="polite"></p></div>
+          <button type="button" id="hint" class="quiet-button" aria-label="Показать жест для этого задания">Показать</button>
           <div class="scene-next"><button type="button" class="quiet-button" id="repeat" hidden aria-label="Сыграть сцену ещё раз">↻</button> <button type="button" class="primary" id="forward" hidden>Читать дальше <span aria-hidden="true">→</span></button></div>
         </div>
       </section>
