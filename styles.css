@@ -166,7 +166,7 @@ button svg { width: 21px; height: 21px; flex-shrink: 0; }
   background: linear-gradient(#ad8655,#ad8655) left top/20px 2px no-repeat,linear-gradient(#ad8655,#ad8655) left top/2px 20px no-repeat,
     linear-gradient(#ad8655,#ad8655) right bottom/20px 2px no-repeat,linear-gradient(#ad8655,#ad8655) right bottom/2px 20px no-repeat;
 }
-#reading-art {
+:is(#reading-art, .curl-reading-art) {
   display: block; width: 100%; aspect-ratio: 16/9; height: auto; object-fit: contain;
   box-shadow: 0 0 0 1px #7a694f,0 0 0 5px #f7ebd1,0 0 0 6px #bc9d71,0 7px 12px #69503128;
   background: #f3e5c4;
@@ -237,7 +237,7 @@ button svg { width: 21px; height: 21px; flex-shrink: 0; }
   .ending h1 { font-size: 32px; }
   .spread { display: flex; flex-direction: column-reverse; background: linear-gradient(90deg,#f4e3bf,#fff5de 6% 96%,#eddbb6); }
   .picture-page { flex: none; padding: 13px 18px; }
-  #reading-art { width: min(100%,46svh); }
+  :is(#reading-art, .curl-reading-art) { width: min(100%,46svh); }
   .picture-folio { display: none; }
   .picture-page::before, .picture-page::after { display: none; }
   .reading-page { flex: 1; padding: 3px 14px 8px; }
@@ -262,18 +262,18 @@ button svg { width: 21px; height: 21px; flex-shrink: 0; }
 .mission { flex: 1 1 0; min-width: 0; text-align: center; }
 #mission-mark { display: block; margin-bottom: 2px; }
 #mission-mark:empty { display: none; }
-#reading-art[role=button] { cursor: pointer; touch-action: manipulation; }
-#reading-art:focus-visible { outline: 3px solid #ba6f36; outline-offset: 3px; }
+:is(#reading-art, .curl-reading-art)[role=button] { cursor: pointer; touch-action: manipulation; }
+:is(#reading-art, .curl-reading-art):focus-visible { outline: 3px solid #ba6f36; outline-offset: 3px; }
 @media (orientation: portrait) and (max-width: 760px) {
   .mission { order: -1; flex: 1 0 100%; }
 }
 @media (orientation: landscape), (min-width: 761px) {
   .picture-page { container-type: size; grid-template: minmax(0,1fr) / minmax(0,1fr); }
-  #reading-art { width: min(100cqw,177.7777778cqh); height: min(56.25cqw,100cqh); }
+  :is(#reading-art, .curl-reading-art) { width: min(100cqw,177.7777778cqh); height: min(56.25cqw,100cqh); }
 }
 @media (orientation: portrait) and (max-width: 760px) {
   .picture-page { container-type: inline-size; }
-  #reading-art { width: min(100cqw,46svh); height: min(56.25cqw,25.875svh); }
+  :is(#reading-art, .curl-reading-art) { width: min(100cqw,46svh); height: min(56.25cqw,25.875svh); }
 }
 
 /* Gold leaf tooling pressed into the four corners of the cloth. */
